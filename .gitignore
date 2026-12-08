@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.env
+venv/
+.venv/
+flan_t5_base_local/
+flan_t5_small_local/
+.streamlit/secrets.toml
