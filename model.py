@@ -4,13 +4,24 @@ from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 
 MODEL_NAME = "google/flan-t5-base"
 
+@torch.inference_mode()
+def load_model():
+    """Load the FLAN-T5 model."""
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+    model = AutoModelForSeq2SeqLM.from_pretrained(MODEL_NAME)
+    model.to(device)
+    model.eval()
+
+    return tokenizer, model, device
 
 
 @torch.inference_mode()
 def generate_summary(text, tokenizer, model, device):
     """Generate a simple, detailed summary."""
 
-  prompt = (
+    prompt = (
         "Summarize the following educational passage for a student. "
         "Write a clear and detailed summary in approximately 80 to 100 words. "
         "Include the main ideas and important facts. Use simple English.\n\n"
