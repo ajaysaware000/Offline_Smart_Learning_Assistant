@@ -1,14 +1,17 @@
+
 import streamlit as st
 import torch
-import re
 import time
+import re
 
-from transformers import AutoTokenizer, AutoModelForSeq2SeqLM, pipeline
+from transformers import (
+    AutoTokenizer,
+    AutoModelForSeq2SeqLM
+)
 
-
-# --------------------------------------------------
-# 1. PAGE CONFIGURATION
-# --------------------------------------------------
+# ---------------------------------------
+# PAGE CONFIGURATION
+# ---------------------------------------
 
 st.set_page_config(
     page_title="Offline Smart Learning Assistant",
@@ -16,53 +19,60 @@ st.set_page_config(
     layout="wide"
 )
 
+# ---------------------------------------
+# APPLICATION TITLE
+# ---------------------------------------
+
 st.title("📚 Offline Smart Learning Assistant")
 
+st.subheader("AI for Inclusive Education")
+
 st.write(
-    "Enter an educational passage to generate a simple summary "
-    "and multiple-choice quiz questions."
+    "Convert educational passages into simple summaries "
+    "and multiple-choice questions."
 )
 
 st.info(
-    "This prototype uses the FLAN-T5-base model for text generation. "
-    "The model runs locally after it has been downloaded."
+    "Enter an educational passage containing 150–300 words."
 )
 
+# ---------------------------------------
+# MODEL CONFIGURATION
+# ---------------------------------------
 
-# --------------------------------------------------
-# 2. LOAD THE MODEL
-# --------------------------------------------------
+MODEL_NAME = "google/flan-t5-small"
 
-@st.cache_resource(show_spinner="Loading AI model... Please wait.")
+# ---------------------------------------
+# LOAD MODEL
+# ---------------------------------------
+
+@st.cache_resource
 def load_model():
 
-    model_name = "google/flan-t5-base"
-
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-
-    model = AutoModelForSeq2SeqLM.from_pretrained(model_name)
-
-    generator = pipeline(
-        "text2text-generation",
-        model=model,
-        tokenizer=tokenizer,
-        device=-1
+    tokenizer = AutoTokenizer.from_pretrained(
+        MODEL_NAME
     )
 
-    return generator
+    model = AutoModelForSeq2SeqLM.from_pretrained(
+        MODEL_NAME
+    )
+
+    model.eval()
+
+    return tokenizer, model
 
 
-# --------------------------------------------------
-# 3. GENERATE SUMMARY
-# --------------------------------------------------
+# ---------------------------------------
+# SUMMARY GENERATION
+# ---------------------------------------
 
-def generate_summary(generator, passage):
+def generate_summary(passage, tokenizer, model):
 
     prompt = f"""
-    Write a simple and clear educational summary of the passage.
-    Include its most important facts.
-    Use easy English.
-    Do not add information that is not in the passage.
+    Summarize the following educational passage
+    in simple English for students.
+
+    Include all important facts and main ideas.
 
     Passage:
     {passage}
@@ -70,271 +80,314 @@ def generate_summary(generator, passage):
     Summary:
     """
 
-    result = generator(
+    inputs = tokenizer(
         prompt,
-        max_new_tokens=180,
-        num_beams=4,
-        do_sample=False,
-        repetition_penalty=1.2
+        return_tensors="pt",
+        max_length=512,
+        truncation=True
     )
 
-    return result[0]["generated_text"].strip()
+    with torch.inference_mode():
+
+        outputs = model.generate(
+            **inputs,
+            max_new_tokens=130,
+            num_beams=4,
+            do_sample=False
+        )
+
+    return tokenizer.decode(
+        outputs[0],
+        skip_special_tokens=True
+    ).strip()
 
 
-# --------------------------------------------------
-# 4. GENERATE ONE MCQ
-# --------------------------------------------------
+# ---------------------------------------
+# GENERATE ONE MCQ
+# ---------------------------------------
 
-def generate_one_question(generator, passage, focus):
+def generate_one_question(
+    passage,
+    tokenizer,
+    model,
+    question_number,
+    focus
+):
 
     prompt = f"""
-    Create exactly ONE educational multiple-choice question
-    using only the passage below.
+    Based only on the passage below, create one
+    educational multiple choice question.
 
-    The question must focus on: {focus}
+    Question number: {question_number}
 
-    Make the question different from questions about other topics.
+    Focus: {focus}
 
-    Follow this exact format:
+    Make this question different from questions
+    about other facts in the passage.
 
-    QUESTION: Write the question here
+    Give exactly four different options and
+    exactly one correct answer.
+
+    Use this exact format:
+
+    QUESTION: Write question here
     A) First option
     B) Second option
     C) Third option
     D) Fourth option
     ANSWER: A
 
-    Rules:
-    - Give exactly four options.
-    - Only one option must be correct.
-    - The other options must be incorrect but reasonable.
-    - ANSWER must contain only A, B, C or D.
-    - Do not add an explanation.
-    - Do not add any text before or after this format.
-
-    PASSAGE:
+    Passage:
     {passage}
     """
 
-    result = generator(
+    inputs = tokenizer(
         prompt,
-        max_new_tokens=180,
-        num_beams=4,
-        do_sample=False,
-        repetition_penalty=1.2
+        return_tensors="pt",
+        max_length=512,
+        truncation=True
     )
 
-    return result[0]["generated_text"].strip()
+    with torch.inference_mode():
 
-
-# --------------------------------------------------
-# 5. PARSE AND VALIDATE MCQ
-# --------------------------------------------------
-
-def parse_question(text):
-
-    question_match = re.search(
-        r"QUESTION\s*:\s*(.+)",
-        text,
-        re.IGNORECASE
-    )
-
-    option_matches = {}
-
-    for letter in ["A", "B", "C", "D"]:
-
-        match = re.search(
-            rf"^\s*{letter}\s*[\)\.\:\-]\s*(.+)$",
-            text,
-            re.IGNORECASE | re.MULTILINE
+        outputs = model.generate(
+            **inputs,
+            max_new_tokens=150,
+            num_beams=4,
+            do_sample=False
         )
 
-        if match:
-            option_matches[letter] = match.group(1).strip()
-
-    answer_match = re.search(
-        r"(?:CORRECT\s*)?ANSWER\s*:\s*([A-D])\b",
-        text,
-        re.IGNORECASE
+    result = tokenizer.decode(
+        outputs[0],
+        skip_special_tokens=True
     )
 
-    if not question_match or len(option_matches) != 4 or not answer_match:
-        return None
-
-    question = question_match.group(1).strip()
-    answer = answer_match.group(1).upper()
-
-    if not question or any(not option_matches[x] for x in "ABCD"):
-        return None
-
-    # Check that all four options are different
-    normalized_options = [
-        option_matches[x].lower().strip()
-        for x in "ABCD"
-    ]
-
-    if len(set(normalized_options)) != 4:
-        return None
-
-    return {
-        "question": question,
-        "options": option_matches,
-        "answer": answer
-    }
+    return result.strip()
 
 
-# --------------------------------------------------
-# 6. GENERATE THREE DIFFERENT QUESTIONS
-# --------------------------------------------------
+# ---------------------------------------
+# QUIZ GENERATION
+# ---------------------------------------
 
-def generate_quiz(generator, passage):
+def generate_quiz(passage, tokenizer, model):
 
-    focus_topics = [
-        "the main idea or definition",
-        "an important process, feature or fact",
-        "an advantage, application or limitation"
+    focuses = [
+        "Ask about the main concept or definition.",
+        "Ask about a process, method or how something works.",
+        "Ask about an important benefit, purpose or limitation."
     ]
 
     questions = []
     seen_questions = set()
 
-    for focus in focus_topics:
+    for i, focus in enumerate(focuses, start=1):
 
-        raw_output = generate_one_question(
-            generator,
+        result = generate_one_question(
             passage,
+            tokenizer,
+            model,
+            i,
             focus
         )
 
-        question_data = parse_question(raw_output)
+        question_match = re.search(
+            r"QUESTION:\s*(.+)",
+            result,
+            re.IGNORECASE
+        )
 
-        if question_data is None:
+        options = re.findall(
+            r"(?m)^\s*([A-D])\)\s*(.+)$",
+            result
+        )
+
+        answer_match = re.search(
+            r"ANSWER:\s*([A-D])",
+            result,
+            re.IGNORECASE
+        )
+
+        if not question_match or len(options) != 4 or not answer_match:
             raise ValueError(
-                "The AI did not return a valid MCQ format. "
-                "Please try again."
+                f"Could not generate a valid Q{i}. "
+                "Please try generating again."
             )
+
+        question = question_match.group(1).strip()
 
         normalized = re.sub(
             r"[^a-z0-9]",
             "",
-            question_data["question"].lower()
+            question.lower()
         )
 
         if normalized in seen_questions:
             raise ValueError(
-                "The AI generated a repeated question. "
-                "Please click Generate Again."
+                "The model repeated a question. "
+                "Please try generating again."
             )
 
         seen_questions.add(normalized)
-        questions.append(question_data)
+
+        letters = [letter for letter, _ in options]
+
+        if letters != ["A", "B", "C", "D"]:
+            raise ValueError(
+                f"Q{i} does not contain four correctly labelled options."
+            )
+
+        option_texts = [value.strip() for _, value in options]
+
+        if len(set(x.lower() for x in option_texts)) != 4:
+            raise ValueError(
+                f"Q{i} contains duplicate options."
+            )
+
+        answer = answer_match.group(1).upper()
+
+        questions.append({
+            "number": i,
+            "question": question,
+            "options": option_texts,
+            "answer": answer
+        })
 
     return questions
 
 
-# --------------------------------------------------
-# 7. PROCESS THE PASSAGE
-# --------------------------------------------------
+# ---------------------------------------
+# MAIN PROCESSING
+# ---------------------------------------
 
 def process_passage(passage):
-
-    word_count = len(passage.split())
-
-    if word_count < 150 or word_count > 300:
-        st.warning(
-            f"Your passage contains {word_count} words. "
-            "Please enter a passage between 150 and 300 words."
-        )
-        return
-
-    try:
-
-        start_time = time.time()
-
-        generator = load_model()
-
-        with st.spinner("Generating your summary and quiz..."):
-
-            summary = generate_summary(generator, passage)
-
-            quiz = generate_quiz(generator, passage)
-
-        end_time = time.time()
-
-        processing_time = end_time - start_time
-
-        # Display summary
-        st.subheader("📖 Simple Summary")
-        st.write(summary)
-
-        # Display quiz
-        st.subheader("📝 Multiple-Choice Questions")
-
-        for index, question in enumerate(quiz, start=1):
-
-            st.markdown(
-                f"**Q{index}: {question['question']}**"
-            )
-
-            for letter in ["A", "B", "C", "D"]:
-
-                st.write(
-                    f"{letter}) {question['options'][letter]}"
-                )
-
-            st.success(
-                f"Correct Answer: {question['answer']}"
-            )
-
-            st.divider()
-
-        # Display performance
-        st.subheader("⚙️ Performance Information")
-
-        st.write(f"**Model:** google/flan-t5-base")
-        st.write(f"**Passage word count:** {word_count}")
-        st.write(f"**Processing time:** {processing_time:.2f} seconds")
-        st.write("**Device:** CPU")
-
-    except Exception as error:
-
-        st.error(f"Something went wrong: {error}")
-
-        st.info(
-            "Please try again. If the issue continues, "
-            "check the application logs."
-        )
-
-
-# --------------------------------------------------
-# 8. PASSAGE INPUT
-# --------------------------------------------------
-
-st.subheader("Enter Your Educational Passage")
-
-passage = st.text_area(
-    "Paste your passage here (150–300 words):",
-    height=250,
-    placeholder="Enter your educational passage..."
-)
-
-if passage.strip():
-
-    st.caption(
-        f"Word count: {len(passage.split())} / 150–300 words"
-    )
-
-
-# --------------------------------------------------
-# 9. GENERATE BUTTON
-# --------------------------------------------------
-
-if st.button("🚀 Generate Summary and Quiz", type="primary"):
 
     if not passage.strip():
 
         st.warning("Please enter an educational passage.")
+        return
 
-    else:
+    word_count = len(passage.split())
 
-        process_passage(passage)
+    if word_count < 150 or word_count > 300:
+
+        st.error(
+            f"Your passage contains {word_count} words. "
+            "Please enter between 150 and 300 words."
+        )
+
+        return
+
+    try:
+
+        with st.spinner("Loading AI model..."):
+
+            tokenizer, model = load_model()
+
+        with st.spinner(
+            "Generating summary and quiz questions..."
+        ):
+
+            start_time = time.time()
+
+            summary = generate_summary(
+                passage,
+                tokenizer,
+                model
+            )
+
+            quiz = generate_quiz(
+                passage,
+                tokenizer,
+                model
+            )
+
+            inference_time = round(
+                time.time() - start_time,
+                2
+            )
+
+        # SUMMARY OUTPUT
+
+        st.success("Learning materials generated!")
+
+        st.markdown("---")
+
+        st.header("📖 Simple Summary")
+
+        st.write(summary)
+
+        # QUIZ OUTPUT
+
+        st.markdown("---")
+
+        st.header("📝 Multiple-Choice Questions")
+
+        for q in quiz:
+
+            st.subheader(
+                f"Q{q['number']}: {q['question']}"
+            )
+
+            for letter, option in zip(
+                ["A", "B", "C", "D"],
+                q["options"]
+            ):
+
+                st.write(f"{letter}) {option}")
+
+            st.success(
+                f"Correct Answer: {q['answer']}"
+            )
+
+        # PERFORMANCE
+
+        st.markdown("---")
+
+        st.header("⚙️ Performance Information")
+
+        st.write("**Model:**", MODEL_NAME)
+
+        st.write("**Execution:** Local PyTorch inference")
+
+        st.write("**Input words:**", word_count)
+
+        st.write(
+            "**Inference time:**",
+            f"{inference_time} seconds"
+        )
+
+        st.write("**Cloud AI API calls:** 0")
+
+    except Exception as e:
+
+        st.error(f"Error: {str(e)}")
+
+
+# ---------------------------------------
+# USER INPUT
+# ---------------------------------------
+
+passage = st.text_area(
+    "📖 Enter Educational Passage",
+    height=250,
+    placeholder="Paste your 150–300 word passage here..."
+)
+
+if st.button(
+    "🚀 Generate Learning Materials",
+    type="primary"
+):
+
+    process_passage(passage)
+
+
+# ---------------------------------------
+# FOOTER
+# ---------------------------------------
+
+st.markdown("---")
+
+st.caption(
+    "AI for Inclusive Education | "
+    "Offline Smart Learning Assistant"
+)
