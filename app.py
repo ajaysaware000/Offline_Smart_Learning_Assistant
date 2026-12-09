@@ -33,8 +33,13 @@ st.markdown("""
 
 .subtitle {
     text-align: center;
-    color: gray;
+    color: #777777;
     font-size: 17px;
+}
+
+.stButton button {
+    border-radius: 10px;
+    font-weight: bold;
 }
 
 </style>
@@ -42,7 +47,7 @@ st.markdown("""
 
 
 # ==========================================
-# APPLICATION HEADER
+# HEADER
 # ==========================================
 
 st.markdown(
@@ -58,16 +63,20 @@ st.markdown(
 st.divider()
 
 st.info(
-    "This application uses a locally running AI model "
-    "to generate educational summaries and quiz questions."
+    """
+    This AI-powered learning assistant converts educational
+    passages into simple summaries and multiple-choice
+    questions using a locally loaded AI model.
+    """
 )
 
 
 # ==========================================
-# LOAD MODEL
+# LOAD AI MODEL
 # ==========================================
 
-@st.cache_resource(show_spinner="Loading AI model...")
+@st.cache_resource(show_spinner="Loading FLAN-T5 Base AI Model...")
+
 def get_ai_model():
 
     tokenizer, model = load_model()
@@ -76,38 +85,38 @@ def get_ai_model():
 
 
 # ==========================================
-# SAMPLE EDUCATIONAL PASSAGE
+# SAMPLE PASSAGE
 # ==========================================
 
 sample_passage = """
-The water cycle is the continuous movement of water
-between the Earth's surface and the atmosphere.
-It is an important natural process that supports life
-on our planet.
+The water cycle is the continuous movement of water between
+the Earth's surface and the atmosphere. It is an important
+natural process that supports life on our planet. The water
+cycle has four main stages: evaporation, condensation,
+precipitation and collection.
 
-The water cycle has four main stages: evaporation,
-condensation, precipitation and collection.
+During evaporation, the Sun heats water in oceans, rivers
+and lakes. This heat changes liquid water into water vapour,
+which rises into the atmosphere. During condensation, water
+vapour cools and changes into tiny water droplets. These
+droplets come together to form clouds.
 
-During evaporation, the Sun heats water in oceans,
-rivers and lakes. This heat changes liquid water into
-water vapour, which rises into the atmosphere.
+Precipitation occurs when water falls from clouds to the
+Earth's surface in the form of rain, snow or hail. After
+precipitation, water collects in rivers, lakes, oceans and
+underground. Some water also enters the soil and helps
+plants grow.
 
-During condensation, water vapour cools and changes
-into tiny water droplets. These droplets come together
-to form clouds.
+The collected water is heated again by the Sun, and the
+entire process continues. This makes the water cycle a
+continuous natural process.
 
-Precipitation occurs when water falls from clouds
-to the Earth's surface as rain, snow or hail.
-After precipitation, water collects in rivers, lakes,
-oceans and underground.
-
-The collected water can again be heated by the Sun,
-and the cycle continues.
-
-The water cycle is essential because it provides
-freshwater for plants, animals and humans. It also
-supports agriculture, ecosystems and environmental
-balance.
+The water cycle is essential for all living organisms
+because it provides fresh water for drinking, farming and
+other daily activities. It also maintains environmental
+balance, supports ecosystems and helps plants, animals
+and humans survive. Without the water cycle, life on
+Earth would be difficult.
 """
 
 
@@ -115,7 +124,7 @@ balance.
 # PASSAGE INPUT
 # ==========================================
 
-st.subheader("📝 Enter Your Educational Passage")
+st.header("📝 Enter Your Educational Passage")
 
 st.write(
     "Paste an educational passage containing approximately "
@@ -129,28 +138,40 @@ passage = st.text_area(
     placeholder="Paste your educational passage here..."
 )
 
+
+# ==========================================
+# WORD COUNT
+# ==========================================
+
 word_count = len(passage.split())
 
 col1, col2 = st.columns(2)
 
 with col1:
+
     st.metric(
-        "Total Words",
-        word_count
+        label="Total Words",
+        value=word_count
     )
 
 with col2:
+
     if 150 <= word_count <= 300:
+
         st.success("Passage length is valid!")
+
     else:
-        st.warning("Please enter 150–300 words.")
+
+        st.warning(
+            "Please enter between 150 and 300 words."
+        )
 
 
 st.divider()
 
 
 # ==========================================
-# GENERATE BUTTON
+# GENERATE LEARNING MATERIALS
 # ==========================================
 
 if st.button(
@@ -166,18 +187,19 @@ if st.button(
     elif not 150 <= word_count <= 300:
 
         st.error(
-            "Your passage must contain between 150 and 300 words."
+            "Passage must contain between 150 and 300 words."
         )
 
     else:
 
         try:
 
-            # Load local AI model
+            # Load AI model
             tokenizer, model = get_ai_model()
 
+            # Generate summary and quiz
             with st.spinner(
-                "AI is generating your summary and quiz questions..."
+                "🤖 AI is preparing your learning materials. Please wait..."
             ):
 
                 results = generate_learning_content(
@@ -186,17 +208,20 @@ if st.button(
                     passage
                 )
 
+            # Save results
             st.session_state["results"] = results
 
             st.success(
-                "Learning materials generated successfully!"
+                "✅ Learning materials generated successfully!"
             )
 
-        except Exception as e:
+        except Exception as error:
 
-            st.error("Something went wrong while generating content.")
+            st.error(
+                "An error occurred while generating learning materials."
+            )
 
-            st.exception(e)
+            st.exception(error)
 
 
 # ==========================================
@@ -207,23 +232,37 @@ if "results" in st.session_state:
 
     results = st.session_state["results"]
 
+    # --------------------------------------
+    # SIMPLE SUMMARY
+    # --------------------------------------
+
     st.divider()
 
-    # SUMMARY
     st.header("📖 Simple Summary")
 
     st.write(results["summary"])
 
+    summary_words = len(results["summary"].split())
 
-    # QUIZ QUESTIONS
+    st.caption(
+        f"Summary word count: {summary_words}"
+    )
+
+
+    # --------------------------------------
+    # MULTIPLE CHOICE QUESTIONS
+    # --------------------------------------
+
     st.divider()
 
     st.header("📝 Multiple-Choice Questions")
 
-    if len(results["quiz"]) >= 3:
+    quiz = results["quiz"]
+
+    if len(quiz) > 0:
 
         for index, question in enumerate(
-            results["quiz"],
+            quiz,
             start=1
         ):
 
@@ -232,11 +271,14 @@ if "results" in st.session_state:
             )
 
             st.write(f"**A)** {question['A']}")
+
             st.write(f"**B)** {question['B']}")
+
             st.write(f"**C)** {question['C']}")
+
             st.write(f"**D)** {question['D']}")
 
-            with st.expander("Show Correct Answer"):
+            with st.expander("👁️ Show Correct Answer"):
 
                 correct = question["answer"]
 
@@ -245,15 +287,39 @@ if "results" in st.session_state:
                     f"{question[correct]}"
                 )
 
+            st.write("")
+
     else:
 
-        st.warning(
-            f"Only {len(results['quiz'])} valid questions "
-            "were generated. Please generate again."
+        st.error(
+            "No valid questions were generated. "
+            "Please try generating again."
         )
 
 
+    # --------------------------------------
+    # QUIZ VALIDATION
+    # --------------------------------------
+
+    if len(quiz) >= 3:
+
+        st.success(
+            f"Successfully generated {len(quiz)} valid questions!"
+        )
+
+    else:
+
+        st.warning(
+            f"Only {len(quiz)} valid questions generated. "
+            "The minimum requirement is 3. "
+            "Please try again."
+        )
+
+
+    # --------------------------------------
     # PERFORMANCE INFORMATION
+    # --------------------------------------
+
     st.divider()
 
     st.header("⚙️ Performance Information")
@@ -261,26 +327,36 @@ if "results" in st.session_state:
     col1, col2, col3 = st.columns(3)
 
     with col1:
+
         st.metric(
             "Inference Time",
-            f"{results['inference_time']} seconds"
+            f"{results['inference_time']} sec"
         )
 
     with col2:
+
         st.metric(
             "RAM Increase",
             f"{results['memory_used']} MB"
         )
 
     with col3:
+
         st.metric(
-            "Device",
+            "Processing Device",
             results["device"].upper()
         )
 
-    st.write("**AI Model:**", results["model_name"])
 
-    st.write("**Model Size:**", results["model_size"])
+    st.write(
+        "**AI Model:**",
+        results["model_name"]
+    )
+
+    st.write(
+        "**Model Size:**",
+        results["model_size"]
+    )
 
     st.write(
         "**RAM Before Generation:**",
@@ -293,34 +369,88 @@ if "results" in st.session_state:
     )
 
 
-    # DOWNLOAD SUMMARY AND QUIZ
+    # --------------------------------------
+    # DOWNLOAD LEARNING MATERIALS
+    # --------------------------------------
+
     st.divider()
 
-    st.subheader("📥 Download Learning Materials")
+    st.header("📥 Download Learning Materials")
 
-    download_text = "OFFLINE SMART LEARNING ASSISTANT\n\n"
+    download_text = """
+OFFLINE SMART LEARNING ASSISTANT
 
-    download_text += "SIMPLE SUMMARY\n\n"
+==================================
+
+SIMPLE SUMMARY
+
+==================================
+
+"""
 
     download_text += results["summary"] + "\n\n"
 
-    download_text += "MULTIPLE-CHOICE QUESTIONS\n\n"
+    download_text += """
+MULTIPLE-CHOICE QUESTIONS
+
+==================================
+
+"""
 
     for index, question in enumerate(
-        results["quiz"],
+        quiz,
         start=1
     ):
 
-        download_text += f"Q{index}: {question['question']}\n"
+        download_text += (
+            f"Q{index}: {question['question']}\n"
+        )
 
         download_text += f"A) {question['A']}\n"
+
         download_text += f"B) {question['B']}\n"
+
         download_text += f"C) {question['C']}\n"
+
         download_text += f"D) {question['D']}\n"
 
+        correct = question["answer"]
+
         download_text += (
-            f"Correct Answer: {question['answer']}\n\n"
+            f"Correct Answer: {correct}) "
+            f"{question[correct]}\n\n"
         )
+
+
+    # Add performance information
+
+    download_text += """
+PERFORMANCE INFORMATION
+
+==================================
+
+"""
+
+    download_text += (
+        f"Model: {results['model_name']}\n"
+    )
+
+    download_text += (
+        f"Model Size: {results['model_size']}\n"
+    )
+
+    download_text += (
+        f"Device: {results['device']}\n"
+    )
+
+    download_text += (
+        f"Inference Time: {results['inference_time']} seconds\n"
+    )
+
+    download_text += (
+        f"RAM Increase: {results['memory_used']} MB\n"
+    )
+
 
     st.download_button(
         label="📥 Download Summary and Quiz",
@@ -339,17 +469,15 @@ st.divider()
 
 st.markdown(
     """
-    <div style="text-align:center;color:gray;">
+    <div style="text-align:center; color:gray;">
 
-    AI for Inclusive Education
+        <h4>AI for Inclusive Education</h4>
 
-    <br>
+        Offline Smart Learning Assistant
 
-    Offline Smart Learning Assistant
+        <br><br>
 
-    <br>
-
-    Built using Python, Streamlit and FLAN-T5
+        Built using Python, Streamlit and FLAN-T5
 
     </div>
     """,
