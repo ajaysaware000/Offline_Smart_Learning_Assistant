@@ -1,14 +1,16 @@
+
 import streamlit as st
+import re
+import random
+import time
+import psutil
 
-from model import (
-    load_model,
-    generate_learning_content
-)
+from model import load_model, generate_summary
 
 
-# ==========================================
-# PAGE CONFIGURATION
-# ==========================================
+# ----------------------------------
+# PAGE SETTINGS
+# ----------------------------------
 
 st.set_page_config(
     page_title="Offline Smart Learning Assistant",
@@ -16,470 +18,378 @@ st.set_page_config(
     layout="wide"
 )
 
-
-# ==========================================
-# CUSTOM CSS
-# ==========================================
-
-st.markdown("""
-<style>
-
-.main-title {
-    text-align: center;
-    color: #2563eb;
-    font-size: 36px;
-    font-weight: bold;
-}
-
-.subtitle {
-    text-align: center;
-    color: #777777;
-    font-size: 17px;
-}
-
-.stButton button {
-    border-radius: 10px;
-    font-weight: bold;
-}
-
-</style>
-""", unsafe_allow_html=True)
-
-
-# ==========================================
-# HEADER
-# ==========================================
-
-st.markdown(
-    '<div class="main-title">📚 Offline Smart Learning Assistant</div>',
-    unsafe_allow_html=True
-)
-
-st.markdown(
-    '<div class="subtitle">Learn Anywhere, Even Without Internet!</div>',
-    unsafe_allow_html=True
-)
-
-st.divider()
-
-st.info(
-    """
-    This AI-powered learning assistant converts educational
-    passages into simple summaries and multiple-choice
-    questions using a locally loaded AI model.
-    """
-)
-
-
-# ==========================================
-# LOAD AI MODEL
-# ==========================================
-
-@st.cache_resource(show_spinner="Loading FLAN-T5 Base AI Model...")
-
-def get_ai_model():
-
-    tokenizer, model = load_model()
-
-    return tokenizer, model
-
-
-# ==========================================
-# SAMPLE PASSAGE
-# ==========================================
-
-sample_passage = """
-The water cycle is the continuous movement of water between
-the Earth's surface and the atmosphere. It is an important
-natural process that supports life on our planet. The water
-cycle has four main stages: evaporation, condensation,
-precipitation and collection.
-
-During evaporation, the Sun heats water in oceans, rivers
-and lakes. This heat changes liquid water into water vapour,
-which rises into the atmosphere. During condensation, water
-vapour cools and changes into tiny water droplets. These
-droplets come together to form clouds.
-
-Precipitation occurs when water falls from clouds to the
-Earth's surface in the form of rain, snow or hail. After
-precipitation, water collects in rivers, lakes, oceans and
-underground. Some water also enters the soil and helps
-plants grow.
-
-The collected water is heated again by the Sun, and the
-entire process continues. This makes the water cycle a
-continuous natural process.
-
-The water cycle is essential for all living organisms
-because it provides fresh water for drinking, farming and
-other daily activities. It also maintains environmental
-balance, supports ecosystems and helps plants, animals
-and humans survive. Without the water cycle, life on
-Earth would be difficult.
-"""
-
-
-# ==========================================
-# PASSAGE INPUT
-# ==========================================
-
-st.header("📝 Enter Your Educational Passage")
+st.title("📚 Offline Smart Learning Assistant")
 
 st.write(
-    "Paste an educational passage containing approximately "
-    "150–300 words."
+    "Enter an educational passage of 150–300 words. "
+    "The application will generate a simple summary and "
+    "multiple-choice questions."
 )
+
+
+# ----------------------------------
+# LOAD MODEL
+# ----------------------------------
+
+@st.cache_resource
+def get_model():
+    return load_model()
+
+
+# ----------------------------------
+# WORD COUNT
+# ----------------------------------
+
+def count_words(text):
+    return len(text.split())
+
+
+# ----------------------------------
+# CREATE MCQ QUESTIONS
+# ----------------------------------
+
+STOP_WORDS = {
+    "about", "above", "after", "again", "also", "among",
+    "because", "before", "being", "between", "could",
+    "does", "during", "each", "from", "have", "having",
+    "into", "more", "most", "other", "over", "same",
+    "should", "some", "such", "than", "that", "their",
+    "them", "there", "these", "they", "this", "those",
+    "through", "under", "until", "very", "what", "when",
+    "where", "which", "while", "with", "would", "your",
+    "were", "been", "being", "will", "then", "also",
+    "many", "much", "make", "made", "like", "used",
+    "uses", "using", "important", "known", "called",
+    "between", "every", "often", "however", "another",
+    "without", "within", "first", "second", "third",
+    "people", "things", "their", "itself", "it", "its",
+    "and", "the", "for", "are", "was", "is", "can",
+    "has", "had", "not", "but", "you", "our", "they"
+}
+
+
+def get_content_words(text):
+    """Get useful words from the passage."""
+
+    words = re.findall(r"\b[A-Za-z][A-Za-z'-]*\b", text)
+
+    result = []
+
+    for word in words:
+        clean_word = word.strip("'-")
+        lower_word = clean_word.lower()
+
+        if (
+            len(clean_word) >= 5
+            and lower_word not in STOP_WORDS
+            and lower_word not in [w.lower() for w in result]
+        ):
+            result.append(clean_word)
+
+    return result
+
+
+def create_mcqs(passage, number_of_questions=3):
+    """
+    Create passage-based fill-in-the-blank MCQs.
+    Each question has exactly four options.
+    """
+
+    sentences = re.split(r"(?<=[.!?])\s+", passage.strip())
+
+    all_words = get_content_words(passage)
+
+    if len(all_words) < 4:
+        return []
+
+    questions = []
+    used_answers = set()
+
+    # Prefer sentences that contain useful words.
+    random_generator = random.Random(42)
+    random_generator.shuffle(sentences)
+
+    for sentence in sentences:
+
+        if len(questions) >= number_of_questions:
+            break
+
+        sentence_words = re.findall(
+            r"\b[A-Za-z][A-Za-z'-]*\b",
+            sentence
+        )
+
+        candidates = [
+            word for word in sentence_words
+            if len(word) >= 5
+            and word.lower() not in STOP_WORDS
+            and word.lower() not in used_answers
+        ]
+
+        if not candidates:
+            continue
+
+        # Select a meaningful content word.
+        answer = max(candidates, key=len)
+
+        used_answers.add(answer.lower())
+
+        # Remove the selected answer from the sentence.
+        pattern = re.compile(
+            r"\b" + re.escape(answer) + r"\b",
+            re.IGNORECASE
+        )
+
+        blank_sentence = pattern.sub("________", sentence, count=1)
+
+        # Select three different distractors from the passage.
+        distractors = [
+            word for word in all_words
+            if word.lower() != answer.lower()
+            and word.lower() not in used_answers
+        ]
+
+        # Prefer words with a similar length.
+        similar_words = [
+            word for word in distractors
+            if abs(len(word) - len(answer)) <= 4
+        ]
+
+        if len(similar_words) >= 3:
+            distractors = similar_words
+
+        # Remove duplicate distractors.
+        unique_distractors = []
+        seen = {answer.lower()}
+
+        for word in distractors:
+            if word.lower() not in seen:
+                unique_distractors.append(word)
+                seen.add(word.lower())
+
+        if len(unique_distractors) < 3:
+            continue
+
+        selected_distractors = random_generator.sample(
+            unique_distractors, 3
+        )
+
+        options = selected_distractors + [answer]
+        random_generator.shuffle(options)
+
+        option_labels = ["A", "B", "C", "D"]
+
+        option_dict = {
+            option_labels[i]: options[i]
+            for i in range(4)
+        }
+
+        correct_label = next(
+            label for label, value in option_dict.items()
+            if value.lower() == answer.lower()
+        )
+
+        questions.append({
+            "question": (
+                "According to the passage, complete the statement:\n"
+                + blank_sentence
+            ),
+            "options": option_dict,
+            "answer": correct_label
+        })
+
+    return questions
+
+
+# ----------------------------------
+# INPUT PASSAGE
+# ----------------------------------
+
+sample_passage = """The water cycle is the continuous movement of water between the Earth's surface and the atmosphere. It is an important natural process that helps maintain life on Earth. The water cycle has four main stages: evaporation, condensation, precipitation, and collection.
+
+During evaporation, the Sun heats water in oceans, rivers, and lakes. The water changes into water vapour and rises into the atmosphere. During condensation, water vapour cools and changes into tiny water droplets. These droplets come together and form clouds.
+
+Precipitation occurs when water falls from clouds to the Earth's surface. It may fall as rain, snow, sleet, or hail. After precipitation, water collects in rivers, lakes, oceans, and underground. This stage is called collection.
+
+The water cycle repeats continuously. It helps provide fresh water for drinking, farming, and other human activities. It also supports plants, animals, and ecosystems. Without the water cycle, life on Earth would be very difficult. The Sun provides the energy needed to keep this natural process moving."""
+
 
 passage = st.text_area(
-    "Educational Passage",
+    "📖 Enter your educational passage:",
     value=sample_passage,
-    height=300,
-    placeholder="Paste your educational passage here..."
+    height=250
 )
 
+word_count = count_words(passage)
 
-# ==========================================
-# WORD COUNT
-# ==========================================
+st.write(f"**Word count: {word_count}**")
 
-word_count = len(passage.split())
-
-col1, col2 = st.columns(2)
-
-with col1:
-
-    st.metric(
-        label="Total Words",
-        value=word_count
-    )
-
-with col2:
-
-    if 150 <= word_count <= 300:
-
-        st.success("Passage length is valid!")
-
-    else:
-
-        st.warning(
-            "Please enter between 150 and 300 words."
-        )
+if word_count < 150 or word_count > 300:
+    st.warning("Please enter a passage containing 150–300 words.")
 
 
-st.divider()
+# ----------------------------------
+# GENERATE BUTTON
+# ----------------------------------
 
-
-# ==========================================
-# GENERATE LEARNING MATERIALS
-# ==========================================
-
-if st.button(
-    "🚀 Generate Learning Materials",
-    use_container_width=True,
-    type="primary"
-):
+if st.button("🚀 Generate Summary and MCQs", type="primary"):
 
     if not passage.strip():
-
         st.error("Please enter an educational passage.")
 
-    elif not 150 <= word_count <= 300:
-
-        st.error(
-            "Passage must contain between 150 and 300 words."
-        )
+    elif word_count < 150 or word_count > 300:
+        st.error("Your passage must contain 150–300 words.")
 
     else:
-
         try:
+            with st.spinner("Loading AI model and generating content..."):
 
-            # Load AI model
-            tokenizer, model = get_ai_model()
-
-            # Generate summary and quiz
-            with st.spinner(
-                "🤖 AI is preparing your learning materials. Please wait..."
-            ):
-
-                results = generate_learning_content(
-                    tokenizer,
-                    model,
-                    passage
+                process = psutil.Process()
+                memory_before = (
+                    process.memory_info().rss / (1024 * 1024)
                 )
 
-            # Save results
-            st.session_state["results"] = results
+                start_time = time.time()
 
-            st.success(
-                "✅ Learning materials generated successfully!"
+                # Load AI model.
+                tokenizer, model, device = get_model()
+
+                # Generate AI summary.
+                summary = generate_summary(
+                    passage,
+                    tokenizer,
+                    model,
+                    device
+                )
+
+                # Generate passage-based MCQs.
+                quiz = create_mcqs(
+                    passage,
+                    number_of_questions=5
+                )
+
+                end_time = time.time()
+
+                memory_after = (
+                    process.memory_info().rss / (1024 * 1024)
+                )
+
+                inference_time = end_time - start_time
+
+            # ----------------------------------
+            # SUMMARY OUTPUT
+            # ----------------------------------
+
+            st.success("Content generated successfully!")
+
+            st.subheader("📖 Simple Summary")
+            st.write(summary)
+
+            # ----------------------------------
+            # QUIZ OUTPUT
+            # ----------------------------------
+
+            st.subheader("📝 Multiple-Choice Questions")
+
+            if len(quiz) >= 3:
+
+                for index, question in enumerate(quiz, start=1):
+
+                    st.markdown(
+                        f"**Q{index}: {question['question']}**"
+                    )
+
+                    for label, option in question["options"].items():
+                        st.write(f"{label}) {option}")
+
+                    st.success(
+                        f"Correct Answer: "
+                        f"{question['answer']}"
+                    )
+
+                    st.divider()
+
+            else:
+                st.warning(
+                    "The passage did not contain enough suitable "
+                    "words to create three questions. Try another "
+                    "educational passage."
+                )
+
+            # ----------------------------------
+            # PERFORMANCE INFORMATION
+            # ----------------------------------
+
+            st.subheader("⚙️ Performance Information")
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                st.metric(
+                    "Inference Time",
+                    f"{inference_time:.2f} seconds"
+                )
+
+                st.metric(
+                    "Memory Before",
+                    f"{memory_before:.2f} MB"
+                )
+
+            with col2:
+                st.metric(
+                    "Memory After",
+                    f"{memory_after:.2f} MB"
+                )
+
+                st.metric(
+                    "Memory Increase",
+                    f"{memory_after - memory_before:.2f} MB"
+                )
+
+            st.write(f"**AI Model:** google/flan-t5-base")
+            st.write(f"**Device:** {device.upper()}")
+            st.write(f"**Generated MCQs:** {len(quiz)}")
+
+            # ----------------------------------
+            # DOWNLOAD OUTPUT
+            # ----------------------------------
+
+            output_text = "SIMPLE SUMMARY\n\n"
+            output_text += summary + "\n\n"
+            output_text += "MULTIPLE-CHOICE QUESTIONS\n\n"
+
+            for index, question in enumerate(quiz, start=1):
+
+                output_text += (
+                    f"Q{index}: {question['question']}\n"
+                )
+
+                for label, option in question["options"].items():
+                    output_text += f"{label}) {option}\n"
+
+                output_text += (
+                    f"Correct Answer: {question['answer']}\n\n"
+                )
+
+            st.download_button(
+                label="⬇️ Download Results",
+                data=output_text,
+                file_name="learning_assistant_results.txt",
+                mime="text/plain"
             )
 
         except Exception as error:
-
-            st.error(
-                "An error occurred while generating learning materials."
-            )
-
+            st.error(f"An error occurred: {error}")
             st.exception(error)
 
 
-# ==========================================
-# DISPLAY GENERATED RESULTS
-# ==========================================
-
-if "results" in st.session_state:
-
-    results = st.session_state["results"]
-
-    # --------------------------------------
-    # SIMPLE SUMMARY
-    # --------------------------------------
-
-    st.divider()
-
-    st.header("📖 Simple Summary")
-
-    st.write(results["summary"])
-
-    summary_words = len(results["summary"].split())
-
-    st.caption(
-        f"Summary word count: {summary_words}"
-    )
-
-
-    # --------------------------------------
-    # MULTIPLE CHOICE QUESTIONS
-    # --------------------------------------
-
-    st.divider()
-
-    st.header("📝 Multiple-Choice Questions")
-
-    quiz = results["quiz"]
-
-    if len(quiz) > 0:
-
-        for index, question in enumerate(
-            quiz,
-            start=1
-        ):
-
-            st.markdown(
-                f"### Q{index}: {question['question']}"
-            )
-
-            st.write(f"**A)** {question['A']}")
-
-            st.write(f"**B)** {question['B']}")
-
-            st.write(f"**C)** {question['C']}")
-
-            st.write(f"**D)** {question['D']}")
-
-            with st.expander("👁️ Show Correct Answer"):
-
-                correct = question["answer"]
-
-                st.success(
-                    f"Correct Answer: {correct}) "
-                    f"{question[correct]}"
-                )
-
-            st.write("")
-
-    else:
-
-        st.error(
-            "No valid questions were generated. "
-            "Please try generating again."
-        )
-
-
-    # --------------------------------------
-    # QUIZ VALIDATION
-    # --------------------------------------
-
-    if len(quiz) >= 3:
-
-        st.success(
-            f"Successfully generated {len(quiz)} valid questions!"
-        )
-
-    else:
-
-        st.warning(
-            f"Only {len(quiz)} valid questions generated. "
-            "The minimum requirement is 3. "
-            "Please try again."
-        )
-
-
-    # --------------------------------------
-    # PERFORMANCE INFORMATION
-    # --------------------------------------
-
-    st.divider()
-
-    st.header("⚙️ Performance Information")
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-
-        st.metric(
-            "Inference Time",
-            f"{results['inference_time']} sec"
-        )
-
-    with col2:
-
-        st.metric(
-            "RAM Increase",
-            f"{results['memory_used']} MB"
-        )
-
-    with col3:
-
-        st.metric(
-            "Processing Device",
-            results["device"].upper()
-        )
-
-
-    st.write(
-        "**AI Model:**",
-        results["model_name"]
-    )
-
-    st.write(
-        "**Model Size:**",
-        results["model_size"]
-    )
-
-    st.write(
-        "**RAM Before Generation:**",
-        f"{results['memory_before']} MB"
-    )
-
-    st.write(
-        "**RAM After Generation:**",
-        f"{results['memory_after']} MB"
-    )
-
-
-    # --------------------------------------
-    # DOWNLOAD LEARNING MATERIALS
-    # --------------------------------------
-
-    st.divider()
-
-    st.header("📥 Download Learning Materials")
-
-    download_text = """
-OFFLINE SMART LEARNING ASSISTANT
-
-==================================
-
-SIMPLE SUMMARY
-
-==================================
-
-"""
-
-    download_text += results["summary"] + "\n\n"
-
-    download_text += """
-MULTIPLE-CHOICE QUESTIONS
-
-==================================
-
-"""
-
-    for index, question in enumerate(
-        quiz,
-        start=1
-    ):
-
-        download_text += (
-            f"Q{index}: {question['question']}\n"
-        )
-
-        download_text += f"A) {question['A']}\n"
-
-        download_text += f"B) {question['B']}\n"
-
-        download_text += f"C) {question['C']}\n"
-
-        download_text += f"D) {question['D']}\n"
-
-        correct = question["answer"]
-
-        download_text += (
-            f"Correct Answer: {correct}) "
-            f"{question[correct]}\n\n"
-        )
-
-
-    # Add performance information
-
-    download_text += """
-PERFORMANCE INFORMATION
-
-==================================
-
-"""
-
-    download_text += (
-        f"Model: {results['model_name']}\n"
-    )
-
-    download_text += (
-        f"Model Size: {results['model_size']}\n"
-    )
-
-    download_text += (
-        f"Device: {results['device']}\n"
-    )
-
-    download_text += (
-        f"Inference Time: {results['inference_time']} seconds\n"
-    )
-
-    download_text += (
-        f"RAM Increase: {results['memory_used']} MB\n"
-    )
-
-
-    st.download_button(
-        label="📥 Download Summary and Quiz",
-        data=download_text,
-        file_name="learning_materials.txt",
-        mime="text/plain",
-        use_container_width=True
-    )
-
-
-# ==========================================
+# ----------------------------------
 # FOOTER
-# ==========================================
+# ----------------------------------
 
 st.divider()
 
-st.markdown(
-    """
-    <div style="text-align:center; color:gray;">
-
-        <h4>AI for Inclusive Education</h4>
-
-        Offline Smart Learning Assistant
-
-        <br><br>
-
-        Built using Python, Streamlit and FLAN-T5
-
-    </div>
-    """,
-    unsafe_allow_html=True
+st.caption(
+    "Offline Smart Learning Assistant | "
+    "AI-powered educational support"
 )
