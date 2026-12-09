@@ -13,21 +13,18 @@ from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 
 MODEL_NAME = "google/flan-t5-base"
 
-# Set OFFLINE_MODE=1 after downloading the model.
 OFFLINE_MODE = os.getenv("OFFLINE_MODE", "0") == "1"
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 # ==========================================
-# LOAD AI MODEL
+# LOAD MODEL
 # ==========================================
 
 def load_model():
 
-    print("Loading AI model...")
-    print("Model:", MODEL_NAME)
-    print("Device:", DEVICE)
+    print("Loading FLAN-T5 Base...")
 
     tokenizer = AutoTokenizer.from_pretrained(
         MODEL_NAME,
@@ -48,10 +45,16 @@ def load_model():
 
 
 # ==========================================
-# GENERATE TEXT
+# TEXT GENERATION
 # ==========================================
 
-def generate_text(tokenizer, model, prompt, max_length=256):
+def generate_text(
+    tokenizer,
+    model,
+    prompt,
+    max_new_tokens=180,
+    min_new_tokens=0
+):
 
     inputs = tokenizer(
         prompt,
@@ -69,11 +72,14 @@ def generate_text(tokenizer, model, prompt, max_length=256):
 
         outputs = model.generate(
             **inputs,
-            max_new_tokens=max_length,
+            max_new_tokens=max_new_tokens,
+            min_new_tokens=min_new_tokens,
             num_beams=4,
             do_sample=False,
-            repetition_penalty=1.2,
-            no_repeat_ngram_size=3
+            length_penalty=1.2,
+            repetition_penalty=1.15,
+            no_repeat_ngram_size=3,
+            early_stopping=True
         )
 
     result = tokenizer.decode(
@@ -85,199 +91,303 @@ def generate_text(tokenizer, model, prompt, max_length=256):
 
 
 # ==========================================
-# GENERATE SIMPLE SUMMARY
+# SUMMARY GENERATION
 # ==========================================
 
 def generate_summary(tokenizer, model, passage):
 
     prompt = f"""
-    Read the educational passage carefully.
-
-    Write a simple and understandable summary
-    for school students.
+    Write a detailed and easy-to-understand summary
+    of the educational passage below.
 
     Instructions:
-    1. Use easy English.
-    2. Include all important concepts.
-    3. Keep the summary between 60 and 100 words.
-    4. Do not add information that is not in the passage.
+    - Write approximately 80 to 100 words.
+    - Write 5 to 7 complete sentences.
+    - Explain all the important concepts.
+    - Include the main stages and their explanations.
+    - Use simple English suitable for school students.
+    - Do not copy only the first sentence.
+    - Do not add facts outside the passage.
 
-    Educational passage:
+    Passage:
     {passage}
 
-    Simple Summary:
+    Detailed Summary:
     """
 
     summary = generate_text(
         tokenizer,
         model,
         prompt,
-        max_length=150
+        max_new_tokens=180,
+        min_new_tokens=45
     )
 
     return summary
 
 
 # ==========================================
-# PARSE ONE MCQ
+# FLEXIBLE MCQ PARSER
 # ==========================================
 
 def parse_question(output):
 
-    patterns = {
-        "question": r"Question\s*:\s*(.*?)(?=\n|$)",
-        "A": r"A\s*[\):]\s*(.*?)(?=\n|$)",
-        "B": r"B\s*[\):]\s*(.*?)(?=\n|$)",
-        "C": r"C\s*[\):]\s*(.*?)(?=\n|$)",
-        "D": r"D\s*[\):]\s*(.*?)(?=\n|$)",
-        "answer": r"(?:Correct\s+Answer|Answer)\s*:\s*([ABCD])\b"
-    }
+    # Remove markdown formatting and extra spaces.
+    output = output.replace("**", "")
+    output = output.replace("__", "")
 
-    result = {}
+    lines = [
+        line.strip()
+        for line in output.splitlines()
+        if line.strip()
+    ]
 
-    for key, pattern in patterns.items():
+    question = ""
+    options = {}
+    answer = None
 
-        match = re.search(
-            pattern,
-            output,
+    for line in lines:
+
+        # Extract question.
+        if re.match(
+            r"^(question|q)\s*\d*\s*[:.)-]",
+            line,
+            re.IGNORECASE
+        ):
+
+            question = re.sub(
+                r"^(question|q)\s*\d*\s*[:.)-]\s*",
+                "",
+                line,
+                flags=re.IGNORECASE
+            ).strip()
+
+            continue
+
+        # Extract A, B, C, D options.
+        option_match = re.match(
+            r"^([ABCD])\s*[\):.\-]\s*(.+)$",
+            line,
             re.IGNORECASE
         )
 
-        if not match:
-            return None
+        if option_match:
 
-        result[key] = match.group(1).strip()
+            key = option_match.group(1).upper()
 
-    if not all(result[k] for k in ["question", "A", "B", "C", "D"]):
+            value = option_match.group(2).strip()
+
+            options[key] = value
+
+            continue
+
+        # Extract correct answer.
+        answer_match = re.search(
+            r"(?:correct\s+answer|correct\s+option|answer)"
+            r"\s*(?:is|:|=|-)?\s*[\(\[]?([ABCD])[\)\]]?\b",
+            line,
+            re.IGNORECASE
+        )
+
+        if answer_match:
+
+            answer = answer_match.group(1).upper()
+
+            continue
+
+        # Sometimes the model writes the question
+        # without a Question: heading.
+        if not question and not re.match(
+            r"^[ABCD]\s*[\):.\-]",
+            line,
+            re.IGNORECASE
+        ):
+
+            question = re.sub(
+                r"^\d+[\).]\s*",
+                "",
+                line
+            ).strip()
+
+    # Validate question and options.
+    if not question:
         return None
 
-    result["answer"] = result["answer"].upper()
+    if not all(key in options for key in ["A", "B", "C", "D"]):
+        return None
 
-    # Ensure all four options are different.
-    options = [
-        result["A"].lower(),
-        result["B"].lower(),
-        result["C"].lower(),
-        result["D"].lower()
+    option_values = [
+        options["A"].lower(),
+        options["B"].lower(),
+        options["C"].lower(),
+        options["D"].lower()
     ]
 
-    if len(set(options)) != 4:
+    if len(set(option_values)) != 4:
         return None
 
-    return result
+    if answer not in ["A", "B", "C", "D"]:
+        return None
+
+    return {
+        "question": question,
+        "A": options["A"],
+        "B": options["B"],
+        "C": options["C"],
+        "D": options["D"],
+        "answer": answer
+    }
 
 
 # ==========================================
-# GENERATE QUIZ QUESTIONS
+# GENERATE ONE MCQ
+# ==========================================
+
+def generate_one_question(
+    tokenizer,
+    model,
+    passage,
+    question_number
+):
+
+    prompt = f"""
+    Create one original multiple choice question
+    about an important fact in this educational passage.
+
+    Question number: {question_number}
+
+    The question must be relevant to the passage.
+
+    Give exactly four different options.
+    Only one option must be correct.
+
+    IMPORTANT:
+    Follow this exact format.
+    Do not write any introduction or explanation.
+
+    Question: Write the question here
+    A) First option
+    B) Second option
+    C) Third option
+    D) Fourth option
+    Correct Answer: A
+
+    Educational passage:
+    {passage}
+    """
+
+    for attempt in range(3):
+
+        output = generate_text(
+            tokenizer,
+            model,
+            prompt,
+            max_new_tokens=180
+        )
+
+        parsed = parse_question(output)
+
+        if parsed is not None:
+            return parsed
+
+        # Give the model a simpler formatting instruction.
+        prompt = f"""
+        Create one multiple choice question from this passage.
+
+        Return exactly these six lines:
+
+        Question: ...
+        A) ...
+        B) ...
+        C) ...
+        D) ...
+        Correct Answer: A
+
+        Use four different options.
+        Give only one correct answer.
+        Do not add explanations.
+
+        Passage:
+        {passage}
+        """
+
+    return None
+
+
+# ==========================================
+# GENERATE THREE QUIZ QUESTIONS
 # ==========================================
 
 def generate_quiz(tokenizer, model, passage):
 
     questions = []
 
-    for i in range(1, 4):
+    for number in range(1, 4):
 
-        prompt = f"""
-        Create exactly ONE educational multiple-choice
-        question based only on the passage below.
+        question = generate_one_question(
+            tokenizer,
+            model,
+            passage,
+            number
+        )
 
-        This is question number {i} of 3.
-
-        Requirements:
-        - Ask about an important fact or concept.
-        - Provide four different answer options.
-        - Only one option must be correct.
-        - Distractors must be plausible.
-        - Do not repeat earlier question topics.
-
-        Follow this exact format:
-
-        Question: Write the question here
-        A) First option
-        B) Second option
-        C) Third option
-        D) Fourth option
-        Correct Answer: A
-
-        Passage:
-        {passage}
-        """
-
-        question = None
-
-        # Retry if the model produces an invalid format.
-        for attempt in range(2):
-
-            output = generate_text(
-                tokenizer,
-                model,
-                prompt,
-                max_length=160
-            )
-
-            question = parse_question(output)
-
-            if question:
-                break
-
-            prompt += """
-            IMPORTANT: Follow the exact output format.
-            Include Question, A), B), C), D),
-            and Correct Answer.
-            """
-
-        if question is None:
-            continue
-
-        questions.append(question)
+        if question is not None:
+            questions.append(question)
 
     return questions
 
 
 # ==========================================
-# PERFORMANCE MEASUREMENT
+# MEMORY MEASUREMENT
 # ==========================================
 
 def get_memory_usage():
 
     process = psutil.Process(os.getpid())
 
-    memory_mb = process.memory_info().rss / (1024 * 1024)
+    memory = process.memory_info().rss / (1024 * 1024)
 
-    return round(memory_mb, 2)
+    return round(memory, 2)
 
+
+# ==========================================
+# MODEL SIZE
+# ==========================================
 
 def get_model_size():
 
+    cache_path = os.path.expanduser(
+        "~/.cache/huggingface/hub"
+    )
+
+    if not os.path.exists(cache_path):
+        return "Not available"
+
     total_bytes = 0
 
-    for filename in os.listdir(
-        os.path.expanduser("~/.cache/huggingface/hub")
-    ) if os.path.exists(
-        os.path.expanduser("~/.cache/huggingface/hub")
-    ) else []:
+    model_folder = MODEL_NAME.replace("/", "--")
 
-        if MODEL_NAME.replace("/", "--") in filename:
-            folder = os.path.join(
-                os.path.expanduser("~/.cache/huggingface/hub"),
-                filename
-            )
+    for root, dirs, files in os.walk(cache_path):
 
-            for root, dirs, files in os.walk(folder):
-                for file in files:
-                    if file.endswith(".safetensors") or file.endswith(".bin"):
-                        total_bytes += os.path.getsize(
-                            os.path.join(root, file)
-                        )
+        if model_folder not in root:
+            continue
+
+        for file in files:
+
+            if file.endswith((".safetensors", ".bin")):
+
+                path = os.path.join(root, file)
+
+                total_bytes += os.path.getsize(path)
 
     if total_bytes == 0:
-        return "Check Hugging Face model cache"
+        return "Not available"
 
     return f"{total_bytes / (1024 ** 3):.2f} GB"
 
 
 # ==========================================
-# COMPLETE GENERATION FUNCTION
+# COMPLETE LEARNING CONTENT GENERATION
 # ==========================================
 
 def generate_learning_content(tokenizer, model, passage):
@@ -286,12 +396,14 @@ def generate_learning_content(tokenizer, model, passage):
 
     memory_before = get_memory_usage()
 
+    # Generate summary.
     summary = generate_summary(
         tokenizer,
         model,
         passage
     )
 
+    # Generate quiz.
     quiz = generate_quiz(
         tokenizer,
         model,
@@ -302,22 +414,30 @@ def generate_learning_content(tokenizer, model, passage):
 
     memory_after = get_memory_usage()
 
-    inference_time = round(
-        end_time - start_time,
-        2
-    )
-
     return {
+
         "summary": summary,
+
         "quiz": quiz,
-        "inference_time": inference_time,
+
+        "inference_time": round(
+            end_time - start_time,
+            2
+        ),
+
         "memory_before": memory_before,
+
         "memory_after": memory_after,
+
         "memory_used": round(
             max(0, memory_after - memory_before),
             2
         ),
+
         "model_name": MODEL_NAME,
+
         "device": DEVICE,
+
         "model_size": get_model_size()
+
     }
