@@ -5,10 +5,12 @@ from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 MODEL_NAME = "google/flan-t5-base"
 
 
+
 @torch.inference_mode()
 def generate_summary(text, tokenizer, model, device):
+    """Generate a simple, detailed summary."""
 
-    prompt = f"""
+   prompt = f"""
     Read the educational passage carefully and write a simple summary.
 
     Instructions:
@@ -35,13 +37,13 @@ def generate_summary(text, tokenizer, model, device):
 
     output = model.generate(
         **inputs,
-        max_new_tokens=220,
-        min_new_tokens=90,
+        max_new_tokens=150,
+        min_new_tokens=45,
         num_beams=4,
         do_sample=False,
         no_repeat_ngram_size=3,
         repetition_penalty=1.5,
-        length_penalty=1.5
+        early_stopping=True
     )
 
     summary = tokenizer.decode(
