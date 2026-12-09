@@ -216,7 +216,8 @@ The water cycle repeats continuously. It helps provide fresh water for drinking,
 
 passage = st.text_area(
     "📖 Enter your educational passage:",
-    value=sample_passage,
+    value="",
+    placeholder="Paste your educational passage here (150–300 words)...",
     height=250
 )
 
