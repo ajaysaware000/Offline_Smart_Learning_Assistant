@@ -1,7 +1,7 @@
+
+--extra-index-url https://download.pytorch.org/whl/cpu
+
 streamlit==1.41.1
-torch==2.5.1
+torch==2.5.1+cpu
 transformers==4.46.3
 sentencepiece==0.2.0
-rich==13.9.4
-markdown-it-py==3.0.0
-mdurl==0.1.2
